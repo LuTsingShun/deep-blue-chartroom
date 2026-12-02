@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0a3046">
+  <title>深蓝态势 · 游戏入口</title>
+  <style>
+    :root { color-scheme: dark; font-family: "PingFang SC", "Microsoft YaHei", system-ui, sans-serif; background: #082a41; color: #f9fbf3; }
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    main { min-height: 100vh; min-height: 100svh; display: flex; align-items: end; position: relative; isolation: isolate; padding: max(40px, env(safe-area-inset-top)) max(7vw, env(safe-area-inset-right)) max(7vh, env(safe-area-inset-bottom)) max(7vw, env(safe-area-inset-left)); }
+    .cover, .shade { position: absolute; inset: 0; width: 100%; height: 100%; z-index: -2; }
+    .cover { object-fit: cover; object-position: center 42%; }
+    .shade { z-index: -1; background: linear-gradient(0deg, rgba(4, 24, 43, .95), rgba(4, 24, 43, .5) 37%, transparent 74%); }
+    .intro { max-width: 720px; }
+    h1 { margin: 0; font-size: clamp(52px, 8.5vw, 108px); font-weight: 900; line-height: 1.08; letter-spacing: .04em; text-shadow: 0 4px 0 #123f55, 0 8px 22px #082b3f; }
+    .modes { margin: 14px 0 28px; font-size: clamp(16px, 2vw, 22px); letter-spacing: .05em; font-weight: 700; }
+    .actions { display: flex; gap: 12px; flex-wrap: wrap; }
+    a { color: inherit; text-decoration: none; }
+    .action { display: inline-flex; justify-content: center; align-items: center; min-width: 138px; min-height: 52px; padding: 10px 26px; border: 1px solid #8cc4cf; border-radius: 12px; background: #11455c; color: #f9fffa; box-shadow: 0 4px 0 #062333; font-size: 18px; font-weight: 800; transition: transform .14s, filter .14s; }
+    .action.primary { color: #133143; border-color: #ffe397; background: #ffcf62; box-shadow: 0 4px 0 #96742e; }
+    .action:hover { transform: translateY(-2px); filter: brightness(1.07); }
+    .action:active { transform: translateY(2px); }
+    :focus-visible { outline: 3px solid #fff; outline-offset: 4px; }
+    .online { margin: 26px 0 0; display: flex; align-items: center; flex-wrap: wrap; gap: 3px 14px; font-size: 14px; }
+    .online a, .online button { color: #f4feff; text-decoration: underline; text-underline-offset: 4px; text-decoration-color: #78adbe; }
+    .online a { display: inline-flex; align-items: center; min-height: 44px; }
+    #join { font-weight: 800; }
+    #addressState { color: #d4e7ec; }
+    .online button { min-height: 44px; background: none; border: 0; padding: 0 3px; font: inherit; cursor: pointer; }
+    [hidden] { display: none !important; }
+    @media (max-width: 650px) {
+      main { padding: 35px 24px max(30px,env(safe-area-inset-bottom)); }
+      .cover { object-position: 45% center; }
+      .shade { background: linear-gradient(0deg, #071d31 1%, rgba(5,35,52,.79) 26%, transparent 69%); }
+      .modes { margin-bottom: 24px; }
+      .action { min-width: 0; padding-inline: 21px; font-size: 17px; }
+      .online { gap: 0 12px; margin-top: 20px; }
+    }
+    @media (max-height: 550px) and (orientation:landscape) {
+      main { padding: 20px 6vw; }
+      h1 { font-size: 45px; } .modes { margin: 7px 0 14px; } .online { margin-top: 7px; }
+    }
+    @media (prefers-reduced-motion: reduce) { .action { transition: none; } }
+  </style>
+</head>
+<body>
+  <main>
+    <picture><source media="(max-width: 650px) and (orientation: portrait)" srcset="cover-mobile.webp"><img class="cover" src="cover.webp" alt="" fetchpriority="high"></picture>
+    <span class="shade" aria-hidden="true"></span>
+    <section class="intro" aria-labelledby="title">
+      <h1 id="title">深蓝态势</h1>
+      <p class="modes">战役闯关 · 全球沙盒 · 本地双人</p>
+      <nav class="actions" aria-label="游玩方式">
+        <a class="action primary" href="play.html">开始游戏</a>
+        <a class="action" href="deepblue.zip" download="深蓝态势-好友游玩包.zip">下载离线包</a>
+      </nav>
+      <div class="online" aria-label="远程双人联机">
+        <a id="join" href="https://github.com/lutsingshun/deep-blue-chartroom/releases/tag/online-address" rel="noreferrer">联机入口</a>
+        <span id="addressState" aria-live="polite">正在查询最新地址</span>
+        <button id="refresh" type="button" hidden>刷新</button>
+      </div>
+    </section>
+  </main>
+  <script>
+    const releasePage = 'https://github.com/lutsingshun/deep-blue-chartroom/releases/tag/online-address';
+    const releaseApi = 'https://api.github.com/repos/lutsingshun/deep-blue-chartroom/releases/tags/online-address';
+    const join = document.getElementById('join');
+    const statusLine = document.getElementById('addressState');
+    const refresh = document.getElementById('refresh');
+    let checkedAt = 0;
+    let pending = null;
+
+    function fromBase64(text) {
+      return Uint8Array.from(atob(text.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+    }
+    async function resolveAddress(record) {
+      if (record.version !== 1 || typeof record.url !== 'string') throw Error();
+      const address = new URL(record.url);
+      const stamp = Date.parse(record.updatedAt);
+      if (address.protocol !== 'https:' || !/^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.lhr\.life$/i.test(address.hostname) ||
+          address.username || address.password || address.port || address.pathname !== '/' || address.search || address.hash ||
+          !Number.isFinite(stamp)) throw Error();
+      if (crypto.subtle && record.signature) {
+        const publicKey = 'LhnCvz56ZtGhtmDM8rwsyY5_DOkXE7e7ualCTSb-jsY';
+        let key;
+        try { key = await crypto.subtle.importKey('raw', fromBase64(publicKey), {name:'Ed25519'}, false, ['verify']); }
+        catch (error) { if (error.name !== 'NotSupportedError') throw error; }
+        if (key && !await crypto.subtle.verify('Ed25519', key, fromBase64(record.signature),
+            new TextEncoder().encode('deep-blue-online-address-v1\n' + record.url + '\n' + record.updatedAt))) throw Error();
+      }
+      return {href:address.origin + '/', stamp};
+    }
+    async function loadAddress() {
+      const abort = new AbortController();
+      const timeout = setTimeout(() => abort.abort(), 6500);
+      refresh.disabled = true;
+      try {
+        const response = await fetch(releaseApi, {headers:{Accept:'application/vnd.github+json'}, cache:'no-store', credentials:'omit', signal:abort.signal});
+        if (!response.ok) throw Error();
+        const release = await response.json();
+        const address = await resolveAddress(JSON.parse(release.body));
+        join.href = address.href;
+        join.textContent = '进入联机大厅';
+        statusLine.textContent = '地址更新于 ' + new Date(address.stamp).toLocaleString('zh-CN', {month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'});
+      } catch {
+        join.href = releasePage;
+        join.textContent = '查看联机地址';
+        statusLine.textContent = '当前未取得实时地址';
+      } finally {
+        clearTimeout(timeout);
+        checkedAt = Date.now();
+        refresh.hidden = false;
+        refresh.disabled = false;
+      }
+    }
+    function update() {
+      if (!pending) pending = loadAddress().finally(() => { pending = null; });
+      return pending;
+    }
+    refresh.addEventListener('click', update);
+    join.addEventListener('click', async event => {
+      if (pending || Date.now() - checkedAt > 90000) {
+        event.preventDefault();
+        await update();
+        location.assign(join.href);
+      }
+    });
+    update();
+  </script>
+</body>
+</html>
