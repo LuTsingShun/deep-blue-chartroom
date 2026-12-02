@@ -60,6 +60,7 @@
         <a id="join" href="https://github.com/lutsingshun/deep-blue-chartroom/releases/tag/online-address" rel="noreferrer">联机入口</a>
         <span id="addressState" aria-live="polite">正在查询最新地址</span>
         <button id="refresh" type="button" hidden>刷新</button>
+        <a id="releaseLink" href="https://github.com/lutsingshun/deep-blue-chartroom/releases/tag/online-address" rel="noreferrer" hidden>查看地址公告</a>
       </div>
     </section>
   </main>
@@ -69,6 +70,7 @@
     const join = document.getElementById('join');
     const statusLine = document.getElementById('addressState');
     const refresh = document.getElementById('refresh');
+    const releaseLink = document.getElementById('releaseLink');
     let checkedAt = 0;
     let pending = null;
 
@@ -76,13 +78,13 @@
       return Uint8Array.from(atob(text.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
     }
     async function resolveAddress(record) {
-      if (record.version !== 1 || typeof record.url !== 'string') throw Error();
+      if (record.version !== 1 || typeof record.url !== 'string' || typeof record.signature !== 'string') throw Error();
       const address = new URL(record.url);
       const stamp = Date.parse(record.updatedAt);
       if (address.protocol !== 'https:' || !/^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.lhr\.life$/i.test(address.hostname) ||
           address.username || address.password || address.port || address.pathname !== '/' || address.search || address.hash ||
           !Number.isFinite(stamp)) throw Error();
-      if (crypto.subtle && record.signature) {
+      if (crypto.subtle) {
         const publicKey = 'LhnCvz56ZtGhtmDM8rwsyY5_DOkXE7e7ualCTSb-jsY';
         let key;
         try { key = await crypto.subtle.importKey('raw', fromBase64(publicKey), {name:'Ed25519'}, false, ['verify']); }
@@ -103,10 +105,12 @@
         const address = await resolveAddress(JSON.parse(release.body));
         join.href = address.href;
         join.textContent = '进入联机大厅';
+        releaseLink.hidden = false;
         statusLine.textContent = '地址更新于 ' + new Date(address.stamp).toLocaleString('zh-CN', {month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'});
       } catch {
         join.href = releasePage;
         join.textContent = '查看联机地址';
+        releaseLink.hidden = true;
         statusLine.textContent = '当前未取得实时地址';
       } finally {
         clearTimeout(timeout);
