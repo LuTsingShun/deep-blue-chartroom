@@ -6,6 +6,7 @@
   <meta name="theme-color" content="#0a3046">
   <title>深蓝态势 · 游戏入口</title>
   <style>
+    @font-face { font-family: "海图标题"; src: url("game-art-b899f783db09d0b5/fonts/ZCOOLKuaiLe-UI.woff2") format("woff2"); font-display: swap; }
     :root { color-scheme: dark; font-family: "PingFang SC", "Microsoft YaHei", system-ui, sans-serif; background: #082a41; color: #f9fbf3; }
     * { box-sizing: border-box; }
     body { margin: 0; }
@@ -15,6 +16,7 @@
     .shade { z-index: -1; background: linear-gradient(0deg, rgba(4, 24, 43, .95), rgba(4, 24, 43, .5) 37%, transparent 74%); }
     .intro { max-width: 720px; }
     h1 { margin: 0; font-size: clamp(52px, 8.5vw, 108px); font-weight: 900; line-height: 1.08; letter-spacing: .04em; text-shadow: 0 4px 0 #123f55, 0 8px 22px #082b3f; }
+    h1, .action { font-family: "海图标题", "PingFang SC", "Microsoft YaHei", sans-serif; }
     .modes { margin: 14px 0 28px; font-size: clamp(16px, 2vw, 22px); letter-spacing: .05em; font-weight: 700; }
     .actions { display: flex; gap: 12px; flex-wrap: wrap; }
     a { color: inherit; text-decoration: none; }
@@ -51,16 +53,17 @@
     <span class="shade" aria-hidden="true"></span>
     <section class="intro" aria-labelledby="title">
       <h1 id="title">深蓝态势</h1>
-      <p class="modes">战役闯关 · 全球沙盒 · 本地双人</p>
+      <p class="modes">战役闯关 · 全球沙盒 · 好友对战</p>
       <nav class="actions" aria-label="游玩方式">
-        <a class="action primary" href="play.html">本机游玩</a>
-        <a class="action" href="deepblue.zip" download="深蓝态势-好友游玩包.zip">下载离线包</a>
+        <a class="action primary" id="join" href="https://github.com/lutsingshun/deep-blue-chartroom/releases/tag/online-address" rel="noreferrer">在线游玩 · 云存档</a>
+        <a class="action" href="play.html">本机游玩</a>
       </nav>
-      <div class="online" aria-label="云端存档与好友联机">
-        <a id="join" href="https://github.com/lutsingshun/deep-blue-chartroom/releases/tag/online-address" rel="noreferrer">在线游玩 · 云存档</a>
+      <div class="online" aria-label="联机地址与离线下载">
         <span id="addressState" aria-live="polite">正在查询最新地址</span>
         <button id="refresh" type="button" hidden>刷新</button>
-        <a id="releaseLink" href="https://github.com/lutsingshun/deep-blue-chartroom/releases/tag/online-address" rel="noreferrer" hidden>查看地址公告</a>
+        <a id="releaseLink" href="https://github.com/lutsingshun/deep-blue-chartroom/releases/tag/online-address" rel="noreferrer">查看地址公告</a>
+        <a id="backupLink" href="https://deep-blue-chartroom.elegantfolio8.chatgpt.site/" rel="noreferrer" hidden>备用在线入口</a>
+        <a href="deepblue.zip" download="深蓝态势-好友游玩包.zip">下载离线包</a>
       </div>
     </section>
   </main>
@@ -71,6 +74,7 @@
     const statusLine = document.getElementById('addressState');
     const refresh = document.getElementById('refresh');
     const releaseLink = document.getElementById('releaseLink');
+    const backupLink = document.getElementById('backupLink');
     let checkedAt = 0;
     let pending = null;
 
@@ -81,17 +85,13 @@
       if (record.version !== 1 || typeof record.url !== 'string' || typeof record.signature !== 'string') throw Error();
       const address = new URL(record.url);
       const stamp = Date.parse(record.updatedAt);
-      if (address.protocol !== 'https:' || !/^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.lhr\.life$/i.test(address.hostname) ||
+      if (address.protocol !== 'https:' || !/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+app\.lhr\.life$/i.test(address.hostname) ||
           address.username || address.password || address.port || address.pathname !== '/' || address.search || address.hash ||
           !Number.isFinite(stamp)) throw Error();
-      if (crypto.subtle) {
-        const publicKey = 'LhnCvz56ZtGhtmDM8rwsyY5_DOkXE7e7ualCTSb-jsY';
-        let key;
-        try { key = await crypto.subtle.importKey('raw', fromBase64(publicKey), {name:'Ed25519'}, false, ['verify']); }
-        catch (error) { if (error.name !== 'NotSupportedError') throw error; }
-        if (key && !await crypto.subtle.verify('Ed25519', key, fromBase64(record.signature),
-            new TextEncoder().encode('deep-blue-online-address-v1\n' + record.url + '\n' + record.updatedAt))) throw Error();
-      }
+      const publicKey = 'LhnCvz56ZtGhtmDM8rwsyY5_DOkXE7e7ualCTSb-jsY';
+      const key = await crypto.subtle.importKey('raw', fromBase64(publicKey), {name:'Ed25519'}, false, ['verify']);
+      if (!await crypto.subtle.verify('Ed25519', key, fromBase64(record.signature),
+          new TextEncoder().encode('deep-blue-online-address-v1\n' + record.url + '\n' + record.updatedAt))) throw Error();
       return {href:address.origin + '/join', stamp};
     }
     async function loadAddress() {
@@ -106,12 +106,14 @@
         join.href = address.href;
         join.textContent = '在线游玩 · 云存档';
         releaseLink.hidden = false;
+        backupLink.hidden = true;
         statusLine.textContent = '地址更新于 ' + new Date(address.stamp).toLocaleString('zh-CN', {month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'});
       } catch {
         join.href = releasePage;
         join.textContent = '查看联机地址';
         releaseLink.hidden = true;
-        statusLine.textContent = '当前未取得实时地址';
+        backupLink.hidden = false;
+        statusLine.textContent = '可从地址公告进入好友房';
       } finally {
         clearTimeout(timeout);
         checkedAt = Date.now();

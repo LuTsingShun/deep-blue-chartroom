@@ -4144,15 +4144,18 @@ window.CloudGame=(()=>{
     },
     async save(row,{pending=false,remote=false}={}) {
       if (!row || typeof row.name!=='string' || !row.name.trim() || !row.data) throw new Error('场景名称或内容无效。');
-      await ready();
+      // When the account database is open, queue the edit before returning to the UI.
+      if(!connection)await ready();
+      const db=connection;
       const entry={id:row.id||freshId(),name:row.name.trim(),date:row.date||now(),updated:Date.now(),data:copy(row.data)};
       if(pending)entry.pending=freshId();
-      await transaction(connection,[SCENE],'readwrite',async tx=>{
+      await transaction(db,[SCENE],'readwrite',async tx=>{
         const store=tx.objectStore(SCENE);
         if(remote&&(await request(store.get(entry.id)))?.pending)return;
         store.put(entry);
+        tx.commit?.();
       });
-      await syncSceneIndex(connection);
+      await syncSceneIndex(db);
       return {id:entry.id,name:entry.name,date:entry.date};
     },
     async delete(id,pending=false) {
@@ -4328,7 +4331,8 @@ window.MatchLibrary=(()=>{
       }catch(e){if(!cloud.unavailable(e))throw e;return local.scenes.list();}
     },
     async save(r){
-      const bound=!(await unbound());
+      const session=cloud.current()||await cloud.me();
+      const bound=!session.unbound;
       const row=await local.scenes.save(r,{pending:bound});
       if(bound)scheduleSync();
       return row;
@@ -4923,7 +4927,8 @@ window.ArchiveReplay=(()=>{
     if(!force&&editSnapshot===json)return;
     editSnapshot=json;draftId??=newDraftId();
     const row={id:draftId,name:(scene.name||'海图')+' · 自动草稿',date:new Date().toISOString(),data:Folio.pack(scene)};
-    editSave=editSave.catch(()=>{}).then(()=>MatchLibrary.scenes.save(row)).catch(error=>{
+    // IndexedDB orders same-store writes. Never hold a newer edit behind an older index refresh.
+    editSave=MatchLibrary.scenes.save(row).catch(error=>{
       if(draftId===row.id&&editSnapshot===json)editSnapshot='';
       archiveError(error);
     });
@@ -5797,7 +5802,7 @@ window.ArchiveReplay=(()=>{
           fly.setAttribute('aria-hidden','true');fly.style.cssText='position:fixed;inset:0;width:100vw;height:100dvh;pointer-events:none;z-index:2';
           fly.style.transformOrigin=(pacific&&atlasMode==='sandbox'?(marker.x+.5)%1:marker.x)*100+'% '+marker.y*100+'%';
         }
-        setup(s);window.LobbyUI?.enterBattle();
+        setup(s);if(s.customBounds)keepEdits(true);window.LobbyUI?.enterBattle();
         if(fly){document.body.append(fly);fly.animate([{opacity:.82,transform:'scale(1)'},{opacity:0,transform:'scale(2.6)'}],{duration:460,easing:'ease-out'}).finished.then(()=>fly.remove(),()=>fly.remove());}
         break;
       }
@@ -5883,7 +5888,7 @@ window.ArchiveReplay=(()=>{
           u.path.forEach(p=>p.x=width-p.x);
           if(u.orbitCenter)u.orbitCenter.x=width-u.orbitCenter.x;
         });
-        [s.cards.blue,s.cards.red]=[s.cards.red,s.cards.blue];setup(s);break;
+        [s.cards.blue,s.cards.red]=[s.cards.red,s.cards.blue];setup(s);keepEdits(true);break;
       }
     }
   }
