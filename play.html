@@ -3002,12 +3002,14 @@ window.ChartMap = (() => {
       oval(c,x,y,rx,ry,null,focused?'#895408':'#99783e',focused?1.4:.85,[4,6]);
     }
   }
+  function overlapArea(a,b){
+    return Math.max(0,Math.min(a.x+a.w,b.x+b.w)-Math.max(a.x,b.x))*
+      Math.max(0,Math.min(a.y+a.h,b.y+b.h)-Math.max(a.y,b.y));
+  }
   function drawMissionFlags(c,v,marks,obstacles,active){
     const hits=[],dim=v.main?23:15;
     const minX=2-v.ox,maxX=v.w-2-v.ox,minY=(v.main?v.hudTop:0)+2-v.oy,maxY=v.h-(v.main?v.hudBottom:0)-2-v.oy;
     const boardRect=(x,y)=>({x:x-dim/2-2,y:y-dim/2-2,w:dim+4,h:dim+4});
-    const overlap=(a,b)=>Math.max(0,Math.min(a.x+a.w,b.x+b.w)-Math.max(a.x,b.x))*
-      Math.max(0,Math.min(a.y+a.h,b.y+b.h)-Math.max(a.y,b.y));
     for(const [i,m] of marks.entries()){
       const x=m.x*v.sx,y=m.y*v.sy;
       if(x<minX-3||x>maxX+3||y<minY-3||y>maxY+3)continue;
@@ -3016,7 +3018,7 @@ window.ChartMap = (() => {
       for(const [dx,dy] of candidates){
         const px=clamp(x+dx,minX+dim/2,maxX-dim/2),py=clamp(y+dy,minY+dim/2,maxY-dim/2);
         const rect=boardRect(px,py);
-        const area=obstacles.reduce((n,o)=>n+overlap(rect,o),0);
+        const area=obstacles.reduce((n,o)=>n+overlapArea(rect,o),0);
         if(area<cost){best={x:px,y:py,rect};cost=area;if(!area)break;}
       }
       if(!best)continue;
@@ -3211,7 +3213,8 @@ window.ChartMap = (() => {
       pill(c,lx+.6,ly+1.2,ww,hh,hh*.45,'rgba(32,83,93,.22)');pill(c,lx,ly,ww,hh,hh*.45,fill,l.tint,l.current?1.35:.75);
       text(c,name,lx+ww/2,ly+hh/2+.1,l.bu?'#70430f':l.red?'#92354a':'#214c69',font,'center');
     }
-    missionHits.set(canvas,drawMissionFlags(c,v,marks,pieceRects.concat(occupied),opts.missionId));
+    const obstacles=pieceRects.concat(occupied);
+    missionHits.set(canvas,drawMissionFlags(c,v,marks,obstacles,opts.missionId));
     const receiptStars=[];
     for(const [stationId,mark] of latestMark){
       const station=visible.get(stationId);
@@ -3250,15 +3253,33 @@ window.ChartMap = (() => {
           if(!ok)splitLink(c,mx,my,tide,true);
         }
         if(recorded)for(const p of [ap,bp])oval(c,p.x,p.y,4,4,'#ffedc7',ink,1.3);
-        if(recorded&&q.text){
+        const picked=!q.historical&&opts.phase==='paused'&&opts.pausedInspector&&
+          (selected===a||selected===b)&&onScreen(selected);
+        if((recorded||picked)&&q.text){
           const font='600 '+(compact?10.5:11.5)+'px '+SANS;c.font=font;
           let str=String(q.text);const max=Math.max(30,Math.min(w-10,250));
           if(c.measureText(str).width+16>max){while(str&&c.measureText(str+'…').width+16>max)str=str.slice(0,-1);str+='…';}
           const tw=c.measureText(str).width+16,th=compact?18:21;
-          const xx=clamp(mx-tw/2,3-ox,w-ox-tw-3);
-          const yy=clamp(Math.min(ap.y,bp.y)-size*.6-th-3,v.hudTop+3-oy,h-v.hudBottom-oy-th-3);
-          const tip=clamp(mx,xx+7,xx+tw-7);
-          stroke(c,[[tip,yy+th],[mx,my-6]],ink,.8,[2,3]);
+          const fitX=x=>clamp(x,3-ox,w-ox-tw-3),fitY=y=>clamp(y,v.hudTop+3-oy,h-v.hudBottom-oy-th-3);
+          let xx=fitX(mx-tw/2),yy=fitY(Math.min(ap.y,bp.y)-size*.6-th-3);
+          if(picked){
+            const p=pix(selected),gap=size*.6+4;
+            const panel=opts.pausedInspector;
+            const panelRect={x:panel.left-v.box.left-ox,y:panel.top-v.box.top-oy,w:panel.width,h:panel.height};
+            const slots=[[0,-gap-th/2],[0,gap+th/2],[gap+tw/2,0],[-gap-tw/2,0],
+              [gap+tw/2,-gap-th/2],[-gap-tw/2,-gap-th/2],[gap+tw/2,gap+th/2],[-gap-tw/2,gap+th/2]];
+            let least=Infinity;
+            for(const [dx,dy] of slots){
+              const box={x:fitX(p.x+dx-tw/2),y:fitY(p.y+dy-th/2),w:tw,h:th};
+              const score=overlapArea(box,panelRect)*10+obstacles.reduce((n,o)=>n+overlapArea(box,o),0);
+              if(score<least){least=score;xx=box.x;yy=box.y;if(!score)break;}
+            }
+            const tx=clamp(p.x,xx+2,xx+tw-2),ty=clamp(p.y,yy+2,yy+th-2);
+            const dx=tx-p.x,dy=ty-p.y,len=Math.hypot(dx,dy);
+            if(len>gap/2)stroke(c,[[tx,ty],[p.x+dx/len*gap/2,p.y+dy/len*gap/2]],ink,.8,[2,3]);
+          }else{
+            stroke(c,[[clamp(mx,xx+7,xx+tw-7),yy+th],[mx,my-6]],ink,.8,[2,3]);
+          }
           pill(c,xx+.65,yy+1.4,tw,th,th*.43,'rgba(64,98,90,.17)');
           pill(c,xx,yy,tw,th,th*.43,ok?'#e4ffdf':'#fff3d7',ink,1.05);
           text(c,str,xx+tw/2,yy+th/2+.3,ok?'#205e4e':'#884637',font,'center');
@@ -4882,7 +4903,7 @@ window.ArchiveReplay=(()=>{
   let scene = core.makeScene('campaign',1);
   let run = null, phase = 'deploy', side = 'blue', view = 'all', selectedId, speed = 1;
   let tool = null, pointer = null, ghost = null, routeCursor=null, logFocus = null, selectedLog = null;
-  let unitBarOpen=false,cardGesture=null,duelBudget=1500;
+  let unitBarOpen=false,pausedPick=null,cardGesture=null,duelBudget=1500;
   const portrait = matchMedia('(orientation: portrait) and (max-width: 760px)');
   const compactMap = matchMedia('(max-width: 900px), (max-height: 520px)');
   let miniExpanded = !compactMap.matches, hoverId = null, wheelTarget = null, cameraGuardUntil = 0;
@@ -4929,6 +4950,8 @@ window.ArchiveReplay=(()=>{
     routeCursor:tool?.kind==='path'&&pointer?.kind!=='waypoint'?routeCursor:null,dragId:pointer?.moved?pointer.subject?.id:null,
     grabbedWaypoint:pointer?.kind==='waypoint'?pointer.index:-1,
     diagnosis: logFocus || info.diagnosis,
+    pausedInspector: phase==='paused'&&unitBarOpen&&pausedPick&&pausedPick===selectedId&&selectedLog===null&&info.diagnosis
+      ? $('unitBar').getBoundingClientRect() : null,
   });
   function zone() {
     return core.deployZone(scene,side);
@@ -4955,7 +4978,7 @@ window.ArchiveReplay=(()=>{
     if(editSnapshot)keepEdits();
     if(tracker && run)finishArchive(true);
     finishVisualAt=null;pendingReport=false;
-    unitBarOpen=false;cardGesture=null;clearFloats();
+    unitBarOpen=false;pausedPick=null;cardGesture=null;clearFloats();
     contacts.clear();pinch=null;wheelTarget=null;hoverId=null;
     scene=s; run=null; phase='deploy'; snapshot=null; side=initialSide; duelLocked=false;guideBuoy=false;
     editSnapshot=JSON.stringify(s);draftId=resumeDraft;localEditor=!network;
@@ -4974,7 +4997,7 @@ window.ArchiveReplay=(()=>{
       phase=phase==='running'?'paused':'running';
     if(phase==='paused'&&tracker)ArchiveDB.checkpoint(tracker,run,{kind:'pause',text:'暂停推演',side:'all'}).catch(archiveError);
     else if(tracker)ArchiveDB.mark(tracker,run,{kind:'resume',text:'继续推演',side:'all'});
-      accumulator=0; lastFrame=null; logFocus=null; selectedLog=null; refresh(); return;
+      accumulator=0; lastFrame=null; logFocus=null; selectedLog=null; pausedPick=null; refresh(); return;
     }
     if (!scene.units.some(u=>u.side===side)) {toast('请先在部署区放置至少一个单位。'); return;}
     if (scene.mode==='duel' && !duelLocked) {
@@ -5058,7 +5081,7 @@ window.ArchiveReplay=(()=>{
   function setView(v) {
     if(!['all','blue','red'].includes(v))return;
     if(phase==='deploy' && scene.mode==='duel'){toast('秘密部署时仅可查看本方。');return;}
-    view=v;logFocus=null;selectedLog=null;clearFloats();if(tracker)ArchiveDB.mark(tracker,run,{kind:'view',text:'视角切换 · '+({all:'全图',blue:'蓝方',red:'红方'})[v],side:'all'});inspect();
+    view=v;logFocus=null;selectedLog=null;pausedPick=null;clearFloats();if(tracker)ArchiveDB.mark(tracker,run,{kind:'view',text:'视角切换 · '+({all:'全图',blue:'蓝方',red:'红方'})[v],side:'all'});inspect();
     if(selectedId && !info.visibleIds?.includes(selectedId))selectedId=null;
     refresh();
   }
@@ -6162,8 +6185,8 @@ window.ArchiveReplay=(()=>{
       else if(g.kind==='task')focusMission((state().beacons||[]).find(m=>m.id===g.taskId),false);
       else if(g.kind==='unit'){
         selectedId=g.terrain?'terrain:'+scene.islands.indexOf(g.subject):g.subject.id;
-        unitBarOpen=true;logFocus=null;selectedLog=null;
-      }else if(g.kind==='pan'){selectedId=null;unitBarOpen=false;logFocus=null;selectedLog=null;}
+        unitBarOpen=true;logFocus=null;selectedLog=null;pausedPick=phase==='paused'&&!g.terrain?selectedId:null;
+      }else if(g.kind==='pan'){selectedId=null;unitBarOpen=false;logFocus=null;selectedLog=null;pausedPick=null;}
     }
     refresh();
   }
