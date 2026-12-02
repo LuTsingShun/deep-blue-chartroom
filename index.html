@@ -24,6 +24,7 @@
     .action.primary { color: #133143; border-color: #ffe397; background: #ffcf62; box-shadow: 0 4px 0 #96742e; }
     .action:hover { transform: translateY(-2px); filter: brightness(1.07); }
     .action:active { transform: translateY(2px); }
+    .action[aria-disabled="true"] { opacity: .72; cursor: default; transform: none; filter: none; box-shadow: none; }
     :focus-visible { outline: 3px solid #fff; outline-offset: 4px; }
     .online { margin: 26px 0 0; display: flex; align-items: center; flex-wrap: wrap; gap: 3px 14px; font-size: 14px; }
     .online a, .online button { color: #f4feff; text-decoration: underline; text-underline-offset: 4px; text-decoration-color: #78adbe; }
@@ -56,7 +57,7 @@
       <p class="modes">战役闯关 · 全球沙盒 · 好友对战</p>
       <nav class="actions" aria-label="游玩方式">
         <a class="action primary" id="join" href="https://github.com/lutsingshun/deep-blue-chartroom/releases/tag/online-address" rel="noreferrer">在线游玩 · 云存档</a>
-        <a class="action" href="play.html">本机游玩</a>
+        <a class="action" id="localPlay" href="play.html">本机游玩</a>
       </nav>
       <div class="online" aria-label="联机地址与离线下载">
         <span id="addressState" aria-live="polite">正在查询最新地址</span>
@@ -71,6 +72,7 @@
     const releasePage = 'https://github.com/lutsingshun/deep-blue-chartroom/releases/tag/online-address';
     const releaseApi = 'https://api.github.com/repos/lutsingshun/deep-blue-chartroom/releases/tags/online-address';
     const join = document.getElementById('join');
+    const localPlay = document.getElementById('localPlay');
     const statusLine = document.getElementById('addressState');
     const refresh = document.getElementById('refresh');
     const releaseLink = document.getElementById('releaseLink');
@@ -96,24 +98,46 @@
     }
     async function loadAddress() {
       const abort = new AbortController();
-      const timeout = setTimeout(() => abort.abort(), 6500);
+      let timeout = setTimeout(() => abort.abort(), 6500);
       refresh.disabled = true;
+      let address;
       try {
         const response = await fetch(releaseApi, {headers:{Accept:'application/vnd.github+json'}, cache:'no-store', credentials:'omit', signal:abort.signal});
         if (!response.ok) throw Error();
         const release = await response.json();
-        const address = await resolveAddress(JSON.parse(release.body));
+        address = await resolveAddress(JSON.parse(release.body));
+        clearTimeout(timeout);
+        timeout = setTimeout(() => abort.abort(), 5000);
+        const health = await fetch(new URL('/play-status', address.href), {credentials:'omit', cache:'no-store', redirect:'error', signal:abort.signal});
+        if (!health.ok) throw Error();
+        const service = await health.json();
+        if (service.service !== 'deep-blue-chartroom' || service.online !== true) throw Error();
         join.href = address.href;
+        join.removeAttribute('aria-disabled');
+        join.classList.add('primary');
+        localPlay.classList.remove('primary');
         join.textContent = '在线游玩 · 云存档';
         releaseLink.hidden = false;
         backupLink.hidden = true;
         statusLine.textContent = '地址更新于 ' + new Date(address.stamp).toLocaleString('zh-CN', {month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'});
       } catch {
-        join.href = releasePage;
-        join.textContent = '查看联机地址';
-        releaseLink.hidden = true;
+        if (address) {
+          join.removeAttribute('href');
+          join.setAttribute('aria-disabled','true');
+          join.classList.remove('primary');
+          localPlay.classList.add('primary');
+          join.textContent = '联机暂不可用';
+          statusLine.textContent = '此网络暂未连通服务器，可先在本机游玩';
+        } else {
+          join.href = releasePage;
+          join.removeAttribute('aria-disabled');
+          join.classList.remove('primary');
+          localPlay.classList.add('primary');
+          join.textContent = '查看联机地址';
+          statusLine.textContent = '可从地址公告进入好友房';
+        }
+        releaseLink.hidden = !address;
         backupLink.hidden = false;
-        statusLine.textContent = '可从地址公告进入好友房';
       } finally {
         clearTimeout(timeout);
         checkedAt = Date.now();
@@ -130,7 +154,7 @@
       if (pending || Date.now() - checkedAt > 90000) {
         event.preventDefault();
         await update();
-        location.assign(join.href);
+        if (join.hasAttribute('href')) location.assign(join.href);
       }
     });
     update();
