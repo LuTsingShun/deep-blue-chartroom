@@ -2737,24 +2737,29 @@ window.ChartMap = (() => {
     c.beginPath();c.ellipse(x,y,r,r*.84,0,t*.65+seed,t*.65+seed+.6);c.lineWidth=2;c.strokeStyle='#e4ffda';c.stroke();
     c.restore();
   }
-  function interference(c,x,y,r,t){
-    if(t<0||t>=8.42)return;
+  function interference(c,x,y,rx,ry,t,reduced,inner=0){
+    if(t<0||t>=8.42||(reduced&&t>=8))return;
     c.save();
     if(t<8){
-      const beat=.55+.28*Math.sin(t*10+x*.03);
-      c.globalAlpha=beat;
-      oval(c,x,y,r,r*.79,'rgba(196,93,117,.09)','#d36c80',1,[2,6]);
-      c.beginPath();c.ellipse(x,y,r,r*.79,0,0,TAU);c.clip();
-      for(let j=0;j<3;j++){
-        const yy=y-r*.7+((t*19+j*r*.48)%(r*1.4));
-        const xx=x+Math.sin(t*4.1+j*1.9)*r*.25;
-        stroke(c,[[xx-r*.6,yy],[xx-r*.11,yy],[xx,yy-1.7],[xx+r*.43,yy-1.7]],'#ca7893',1.4);
+      const frame=reduced?0:t;
+      c.globalAlpha=.55+.15*Math.sin(frame*4+x*.03);
+      oval(c,x,y,rx,ry,'rgba(196,93,117,.12)','#d36c80',1,[2,6]);
+      if(inner>0)oval(c,x,y,rx*inner,ry*inner,null,'#d36c80',1,[2,6]);
+      c.beginPath();c.ellipse(x,y,rx,ry,0,0,TAU);c.clip();
+      const rows=clamp(Math.ceil(ry/16),3,9),spacing=2*ry/rows;
+      for(let j=0;j<rows;j++){
+        const yy=y-ry+((frame*16+(j+.5)*spacing)%(2*ry));
+        const xx=x+Math.sin(frame*3.4+j*1.9)*rx*.54;
+        stroke(c,[[x-rx,yy],[xx-4,yy],[xx,yy-1.7],[x+rx,yy-1.7]],'#ca7893',1.25);
       }
     }else{
       const f=(t-8)/.42;c.globalAlpha=1-f;
-      for(let i=0;i<7;i++){
-        const a=i*TAU/7+.3,rr=r*(1+f*.3);
-        stroke(c,[[x+Math.cos(a)*rr,y+Math.sin(a)*rr*.8],[x+Math.cos(a+.14)*(rr+2),y+Math.sin(a+.14)*(rr+2)*.8]],'#de87a0',1.4);
+      for(const ring of (inner>0?[1,inner]:[1])){
+        const w=rx*ring*(1+f*.18),h=ry*ring*(1+f*.18);
+        for(let i=0;i<7;i++){
+          const a=i*TAU/7+.3;
+          stroke(c,[[x+Math.cos(a)*w,y+Math.sin(a)*h],[x+Math.cos(a+.14)*(w+2),y+Math.sin(a+.14)*(h+2)]],'#de87a0',1.4);
+        }
       }
     }c.restore();
   }
@@ -3077,15 +3082,36 @@ window.ChartMap = (() => {
     const marks=scene.boardVersion===2?(scene.beacons||[]):opts.fieldBeacons??(scene.beacons||[]);
     drawMissionRings(c,v,marks,opts.missionId,scene,['blue','red'].includes(opts.view)?opts.view:home);
     const rear=visible.get(id(opts.ringId))||units.find(u=>u.type==='destroyer'&&u.side===home);
+    const jammed=u=>live&&T<8.42&&scene.cards?.[u.side==='red'?'blue':'red']==='jam';
+    const jamAreas=new Map();
+    const markJammedRing=(u,r)=>{
+      if(jammed(u)){
+        const radii=jamAreas.get(u)||[];
+        if(!radii.includes(r))radii.push(r);
+        jamAreas.set(u,radii);
+      }
+    };
     if(opts.showRing&&rear){
       const rr=Number(opts.ringRadius)||235;
       oval(c,rear.x*sx,rear.y*sy,rr*sx,rr*sy,'rgba(229,255,247,.052)','rgba(255,252,224,.73)',2.45,[3,6]);
       oval(c,rear.x*sx,rear.y*sy,rr*sx,rr*sy,null,'rgba(21,100,137,.50)',.95,[3,6]);
+      markJammedRing(rear,rr);
     }
     if(selected){
       const rr=Number(opts.rangeRadius)||0,sr=Number(opts.sensorRadius)||0;
-      if(toggles.range&&rr>0&&!(selected===rear&&opts.showRing))oval(c,selected.x*sx,selected.y*sy,rr*sx,rr*sy,'rgba(58,153,175,.085)','#368a96',1.2,[5,5]);
-      if(toggles.sensor&&sr>0)oval(c,selected.x*sx,selected.y*sy,sr*sx,sr*sy,'rgba(119,105,189,.07)',PURPLE,1.2,[2,5]);
+      if(toggles.range&&rr>0&&!(selected===rear&&opts.showRing)){
+        oval(c,selected.x*sx,selected.y*sy,rr*sx,rr*sy,'rgba(58,153,175,.085)','#368a96',1.2,[5,5]);
+        markJammedRing(selected,rr);
+      }
+      if(toggles.sensor&&sr>0){
+        oval(c,selected.x*sx,selected.y*sy,sr*sx,sr*sy,'rgba(119,105,189,.07)',PURPLE,1.2,[2,5]);
+        markJammedRing(selected,sr);
+      }
+    }
+    // Apply one set of scan lines inside the displayed circles. Other visible pieces use a small status badge.
+    for(const [u,radii] of jamAreas){
+      const outer=Math.max(...radii),inner=radii.length>1?Math.min(...radii)/outer:0;
+      interference(c,u.x*sx,u.y*sy,outer*sx,outer*sy,T,reduced,inner);
     }
     if(toggles.links!==false){
       // The largest acoustic bend is 14 CSS px. Keep its stroke and antialias fringe.
@@ -3121,10 +3147,7 @@ window.ChartMap = (() => {
       const seaBob=u.type==='battery'||u.type==='island'?0:Math.sin(tide*2.8+seed)*.78;
       if(live&&!reduced&&track?.moving)wake(c,x,y,sz,track,T,dive);
       if(live&&!reduced&&(current||units.length<15&&['sub','sail','frigate'].includes(u.type)))scanner(c,x,y,sz,T,seed);
-      if(live&&scene.cards?.[red?'blue':'red']==='jam'&&T<8.42){
-        const rr=current&&toggles.range?Number(opts.rangeRadius)*sx:0;
-        interference(c,x,y,rr>0?rr:sz*.71,T);
-      }
+      if(jammed(u)&&!jamAreas.has(u))interference(c,x,y,sz*.71,sz*.56,T,reduced);
       pieceRects.push({x:x-sz*.46,y:y-sz*.28,w:sz*.92,h:sz*.59,u});
       const base=sz*.49;
       oval(c,x+1.6,groundY+3.2,base,base*.38,'rgba(34,70,75,.25)');
@@ -4013,9 +4036,44 @@ window.CloudGame=(()=>{
     tx.objectStore(EVENT).delete(rangeFor(id));
     tx.objectStore(SAMPLE).delete(rangeFor(id));
   }
+  const onlineRevisionKey='online-archive-revision';
+  function invalidateOnlineReads(tx) {
+    tx.objectStore(MIGRATION).put({id:onlineRevisionKey,value:freshId()});
+  }
+  async function onlineRevision(tx) {
+    return (await request(tx.objectStore(MIGRATION).get(onlineRevisionKey)))?.value || '';
+  }
+  const onlineCache={
+    async revision(){
+      return transaction(await currentDB(),[MIGRATION],'readonly',onlineRevision);
+    },
+    async save(record,revision){
+      const db=await currentDB(),{meta,summary}=record;
+      if(!dbOwner||meta.userId!==dbOwner||meta.mode!=='online'||meta.status!=='final')return false;
+      return transaction(db,[MIGRATION,MATCH,RECORD],'readwrite',async tx=>{
+        if(await onlineRevision(tx)!==revision)return false;
+        const headers=tx.objectStore(MATCH);
+        if(await request(headers.getKey(meta.matchId)))return true;
+        tx.objectStore(RECORD).put(record);
+        headers.put({id:meta.matchId,meta,summary,cloudAck:true});
+        return true;
+      });
+    },
+    async prune(ids,revision){
+      if(!ids.length)return;
+      await transaction(await currentDB(),[MIGRATION,MATCH,RECORD],'readwrite',async tx=>{
+        if(await onlineRevision(tx)!==revision)return;
+        for(const id of ids){
+          const headers=tx.objectStore(MATCH),row=await request(headers.get(id));
+          if(row?.meta.mode==='online'&&row.cloudAck){headers.delete(id);tx.objectStore(RECORD).delete(id);}
+        }
+      });
+    }
+  };
   async function drop(id,db) {
     db??=await currentDB();
-    return transaction(db,[MATCH,RECORD,SETUP,EVENT,SAMPLE],'readwrite',async tx=>{
+    return transaction(db,[MATCH,RECORD,SETUP,EVENT,SAMPLE,MIGRATION],'readwrite',async tx=>{
+      invalidateOnlineReads(tx);
       const row=await request(tx.objectStore(MATCH).get(id));
       if (!row) return false;
       if (row.meta.status==='active') throw new Error('推演中的档案无法删除。');
@@ -4024,7 +4082,8 @@ window.CloudGame=(()=>{
   }
   async function clear(db) {
     db??=await currentDB();
-    return transaction(db,[MATCH,RECORD,SETUP,EVENT,SAMPLE],'readwrite',async tx=>{
+    return transaction(db,[MATCH,RECORD,SETUP,EVENT,SAMPLE,MIGRATION],'readwrite',async tx=>{
+      invalidateOnlineReads(tx);
       const rows=await request(tx.objectStore(MATCH).getAll());
       const completed=rows.filter(r=>r.meta.status==='final');
       completed.forEach(r=>removeIn(tx,r.id));
@@ -4115,7 +4174,7 @@ window.CloudGame=(()=>{
       if(row){row.cloudAck=true;st.put(row);}
     });
   }
-  window.ArchiveDB={ready,begin,step,mark,checkpoint,finish,list,get,delete:drop,clear,exportAll,scenes,deviceGuest,pendingCloud,cloudAck,
+  window.ArchiveDB={ready,begin,step,mark,checkpoint,finish,list,get,delete:drop,clear,exportAll,scenes,deviceGuest,pendingCloud,cloudAck,onlineCache,
     onError(listener){errorListeners.add(listener);if(lastError)listener(lastError);return ()=>errorListeners.delete(listener);}};
 })();
 
@@ -4160,21 +4219,58 @@ window.MatchLibrary=(()=>{
     }).finally(()=>{flushing=null;});
     return flushing;
   }
+  const matchPage=offset=>api('matches?offset='+offset+'&limit=100');
+  async function readCatalog(first,rows=new Map()) {
+    let page=first,offset=0;
+    for(;;){
+      for(const row of page.matches)rows.set(row.meta.matchId,row);
+      offset+=page.matches.length;
+      if(!page.matches.length||offset>=page.total)return rows;
+      page=await matchPage(offset);
+    }
+  }
+  let onlinePull=null,forcePull=false,lastCatalog=null;
+  async function syncOnline(force=false) {
+    const session=await cloud.me();
+    if(session.unbound)return;
+    forcePull||=force;
+    if(!onlinePull)onlinePull=(async()=>{
+      do {
+        const full=forcePull;forcePull=false;
+        const revision=await local.onlineCache.revision(),first=await matchPage(0);
+        const signature=JSON.stringify([session.user.id,revision,first.total,first.matches[0]?.meta.matchId]);
+        if(!full&&signature===lastCatalog)continue;
+        const saved=new Set((await local.list()).filter(row=>row.meta.mode==='online').map(row=>row.meta.matchId));
+        const catalog=await readCatalog(first),present=new Set();
+        for(const [id,row] of catalog){
+          if(row.meta.mode!=='online'||row.meta.userId!==session.user.id)continue;
+          present.add(id);
+          if(saved.has(id))continue;
+          try{await local.onlineCache.save(await api('matches/'+key(id)),revision);}
+          catch(e){if(e.status!==404)throw e;}
+        }
+        await local.onlineCache.prune([...saved].filter(id=>!present.has(id)),revision);
+        if(await local.onlineCache.revision()===revision)lastCatalog=signature;
+      }while(forcePull);
+    })().finally(()=>{onlinePull=null;});
+    return onlinePull;
+  }
   async function list(options={}){
     await local.ready();if(cloud.current()?.unbound)return local.list(options);
-    const rows=new Map();let offset=0;
-    try{do{
-      const page=await api('matches?offset='+offset+'&limit=100');
-      for(const r of page.matches)rows.set(r.meta.matchId,r);
-      offset+=page.matches.length;
-      if(!page.matches.length||offset>=page.total)break;
-    }while(true);}catch(e){if(!cloud.unavailable(e))throw e;for(const r of await local.list(options))rows.set(r.meta.matchId,r);}
+    const rows=new Map();
+    try{await readCatalog(await matchPage(0),rows);}
+    catch(e){if(!cloud.unavailable(e))throw e;for(const row of await local.list(options))rows.set(row.meta.matchId,row);}
     for(const r of await local.pendingCloud(Boolean(options.includeActive)))if(!rows.has(r.meta.matchId))rows.set(r.meta.matchId,r);
     return [...rows.values()].sort((a,b)=>b.meta.startedAt.localeCompare(a.meta.startedAt));
   }
   async function get(id){
     await local.ready();if(cloud.current()?.unbound)return local.get(id);
-    try{return await api('matches/'+key(id));}
+    const revision=await local.onlineCache.revision();
+    try{
+      const record=await api('matches/'+key(id));
+      if(record.meta.mode==='online')await local.onlineCache.save(record,revision);
+      return record;
+    }
     catch(e){if(cloud.unavailable(e))return local.get(id);if(e.status!==404)throw e;return (await local.pendingCloud(true)).some(r=>r.meta.matchId===id)?local.get(id):null;}
   }
   async function drop(id){if(await unbound())return local.delete(id);return serialize(async()=>{await api('matches/'+key(id),'DELETE');await local.delete(id);});}
@@ -4226,10 +4322,12 @@ window.MatchLibrary=(()=>{
       const bound=!(await unbound());await local.scenes.delete(id,bound);if(bound)scheduleSync();
     }
   };
-  window.addEventListener('online',()=>sync().catch(()=>{}));
-  document.addEventListener('visibilitychange',()=>{if(!document.hidden)sync().catch(()=>{});});
-  setInterval(()=>{if(!document.hidden)sync().catch(()=>{});},30000);
-  return {list,get,delete:drop,clear,exportAll,scenes,deviceGuest:local.deviceGuest,sync};
+  const refreshArchives=(full=false)=>{sync().catch(()=>{});syncOnline(full).catch(()=>{});};
+  window.addEventListener('online',()=>refreshArchives(true));
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshArchives(true);});
+  setInterval(()=>{if(!document.hidden)refreshArchives();},30000);
+  setTimeout(()=>syncOnline(true).catch(()=>{}),0);
+  return {list,get,delete:drop,clear,exportAll,scenes,deviceGuest:local.deviceGuest,sync,syncOnline};
 })();
 
 </script>
@@ -4238,17 +4336,41 @@ window.MatchLibrary=(()=>{
 window.OnlineGame=(()=>{
   const state={phase:'idle',message:'',code:null,side:null,players:null,ready:false,onlineCount:0};
   let ws=null,opening=null,retry=null,retries=0,desired=false,currentId=null,lastDraft='';
+  let peerId=null,queueTicket=null,checkingQueue=null,acceptQueue=true,leavePending=false,deferredLeaveOwner=null;
   const emit=patch=>{Object.assign(state,patch);dispatchEvent(new CustomEvent('online-state',{detail:{...state}}));};
   const send=m=>{if(ws?.readyState!==WebSocket.OPEN)throw new Error('正在连接房间，请稍后再试。');ws.send(JSON.stringify(m));};
+  function checkQueue(){
+    if(!queueTicket||!peerId||checkingQueue||queueTicket.socket===ws)return;
+    queueTicket.owner??=peerId;
+    if(queueTicket.owner!==peerId)return;
+    // The server sends any restored room or queue slot before replying to this ping.
+    checkingQueue=queueTicket;send({type:'ping'});
+  }
   function message(raw){
     if(raw.type==='hello'){
-      if(raw.user?.id&&raw.user.id!==CloudGame.current()?.user.id){ws.close(4002,'Account changed');return;}
-      emit({onlineCount:raw.onlineCount??state.onlineCount});return;
+      emit({onlineCount:raw.onlineCount??state.onlineCount});checkQueue();return;
     }
-    if(raw.type==='error'){emit({message:raw.error||raw.message||'房间操作未成功',phase:state.code?state.phase:'error'});return;}
-    if(raw.type==='queued'){emit({phase:'queue',code:null,message:'正在寻找对手'});return;}
-    if(raw.type==='left'){desired=false;currentId=null;lastDraft='';emit({phase:'idle',code:null,side:null,ready:false,message:''});return;}
+    if(raw.type==='pong'&&checkingQueue){
+      const ticket=checkingQueue;checkingQueue=null;
+      if(ticket!==queueTicket){checkQueue();return;}
+      if(queueTicket&&queueTicket.socket!==ws&&!state.code){queueTicket.socket=ws;send({type:'queue'});}
+      return;
+    }
+    if(raw.type==='error'){queueTicket=null;emit({message:raw.error||raw.message||'房间操作未成功',phase:state.code?state.phase:'error'});return;}
+    if(raw.type==='queued'){
+      if(!acceptQueue||leavePending)return;
+      queueTicket??={owner:peerId};queueTicket.socket=ws;desired=true;
+      emit({phase:'queue',code:null,side:null,players:null,ready:false,message:'正在寻找对手'});return;
+    }
+    if(raw.type==='left'){
+      deferredLeaveOwner=null;
+      if(leavePending||queueTicket&&!state.code){leavePending=false;return;}
+      queueTicket=null;desired=false;currentId=null;lastDraft='';
+      emit({phase:'idle',code:null,side:null,ready:false,message:''});return;
+    }
+    if(leavePending)return;
     if(raw.type==='room'){
+      queueTicket=null;
       const r=raw.room,old=state.phase,code=state.code;
       const phase=({running:'playing',finished:'ended'})[r.phase]||r.phase;
       emit({phase,code:r.code,side:r.side,players:r.players,region:r.region,budget:r.budget,deadlineAt:r.deadline,
@@ -4267,13 +4389,27 @@ window.OnlineGame=(()=>{
   async function connect(){
     if(!CloudGame.enabled)throw new Error('请从联机地址打开游戏。');
     await CloudGame.me();
-    if(ws?.readyState===WebSocket.OPEN)return;
+    if(ws?.readyState===WebSocket.OPEN&&peerId)return;
     if(!opening)opening=new Promise((resolve,reject)=>{
       const s=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/ws');ws=s;
-      s.onopen=()=>{retries=0;resolve();};s.onerror=()=>reject(new Error('无法连接联机服务'));
-      s.onmessage=e=>{try{message(JSON.parse(e.data));}catch(err){emit({message:err.message});}};
-      s.onclose=e=>{if(ws!==s)return;opening=null;ws=null;
-        if(e.code===4001||e.code===4002){desired=false;currentId=null;clearTimeout(retry);
+      peerId=null;checkingQueue=null;leavePending=false;
+      s.onerror=()=>reject(new Error('无法连接联机服务'));
+      s.onmessage=e=>{if(ws!==s)return;try{
+        const raw=JSON.parse(e.data);
+        if(raw.type==='hello'){
+          const uid=raw.user?.id;
+          if(!uid||uid!==CloudGame.current()?.user.id||(queueTicket?.owner&&queueTicket.owner!==uid)){
+            s.close(4002,'Account changed');reject(new Error('账号已切换，请刷新'));return;
+          }
+          peerId=uid;retries=0;
+          if(deferredLeaveOwner===uid){leavePending=true;send({type:'leave'});}
+          else deferredLeaveOwner=null;
+          resolve();
+        }
+        message(raw);
+      }catch(err){emit({message:err.message});}};
+      s.onclose=e=>{if(ws!==s)return;reject(new Error('联机连接已关闭'));ws=null;peerId=null;checkingQueue=null;
+        if(e.code===4001||e.code===4002){desired=false;queueTicket=null;acceptQueue=false;deferredLeaveOwner=null;currentId=null;clearTimeout(retry);
           emit({phase:'idle',code:null,ready:false,message:e.code===4001?'联机席位已由另一个标签页接管':'账号已切换，请刷新'});return;}
         if(desired||state.code){emit({message:'连接中断，正在重连…'});clearTimeout(retry);retry=setTimeout(()=>connect().catch(()=>{}),Math.min(10000,700*2**Math.min(4,retries++)));}
       };
@@ -4281,9 +4417,23 @@ window.OnlineGame=(()=>{
     return opening;
   }
   async function action(type,options={}){
+    if(type==='create'||type==='join'){queueTicket=null;acceptQueue=false;}
     desired=true;await connect();send({type,...options});
   }
-  async function leave(){desired=false;currentId=null;lastDraft='';clearTimeout(retry);if(ws?.readyState===WebSocket.OPEN)send({type:'leave'});emit({phase:'idle',code:null,ready:false,side:null,message:''});}
+  async function queue(){
+    acceptQueue=true;desired=true;
+    const ticket=queueTicket??={owner:CloudGame.current()?.user.id};
+    await connect();
+    if(ticket===queueTicket)checkQueue();
+  }
+  async function leave(){
+    const hadSeat=state.code||state.phase==='queue'||queueTicket?.socket;
+    const owner=queueTicket?.owner||CloudGame.current()?.user.id;
+    desired=false;acceptQueue=false;queueTicket=null;currentId=null;lastDraft='';clearTimeout(retry);
+    if(hadSeat)deferredLeaveOwner=owner;
+    if(ws?.readyState===WebSocket.OPEN&&peerId){leavePending=true;send({type:'leave'});}
+    emit({phase:'idle',code:null,ready:false,side:null,message:''});
+  }
   function draft(scene,side){
     if(state.phase!=='deploy'||state.ready||ws?.readyState!==1)return;
     const data={units:scene.units.filter(u=>u.side===side),card:scene.cards[side]},signature=JSON.stringify(data);
@@ -4291,7 +4441,7 @@ window.OnlineGame=(()=>{
   }
   async function ready(scene,side){await action('ready',{units:scene.units.filter(u=>u.side===side),card:scene.cards[side]});}
   return {state,connect,create:(region,budget)=>action('create',{region:Number(region),budget:Number(budget)}),
-    join:code=>action('join',{code:String(code)}),queue:()=>action('queue'),leave,draft,ready,rematch:()=>action('rematch')};
+    join:code=>action('join',{code:String(code)}),queue,leave,draft,ready,rematch:()=>action('rematch')};
 })();
 
 </script>
@@ -4952,6 +5102,7 @@ window.ArchiveReplay=(()=>{
     if(network&&run&&!run.result&&Number.isFinite(msg.simTime))network.epoch=performance.now()-msg.simTime*1000;
   }
   function onlineFinish(msg){
+    MatchLibrary.syncOnline(true).catch(error=>{if(!CloudGame.unavailable(error))archiveError(error);});
     if(!network||!run||network.matchId!==msg.matchId)return;
     const limit=Math.ceil((scene.limit-run.time)*60)+2;
     for(let i=0;i<limit&&!run.result;i++)core.step(run,1/60);
